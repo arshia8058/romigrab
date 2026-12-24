@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="RomiGrab">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#17122b"/>
+      <stop offset="0.55" stop-color="#241547"/>
+      <stop offset="1" stop-color="#0b2b3a"/>
+    </linearGradient>
+    <linearGradient id="fox" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffb347"/>
+      <stop offset="0.55" stop-color="#ff7a3d"/>
+      <stop offset="1" stop-color="#e84e7a"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#8b5cf6"/>
+      <stop offset="1" stop-color="#22d3ee"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#bg)"/>
+  <rect x="14" y="14" width="484" height="484" rx="100" fill="none"
+        stroke="url(#accent)" stroke-width="6" opacity="0.85"/>
+  <!-- ears -->
+  <polygon points="118,92 196,168 128,238" fill="url(#fox)"/>
+  <polygon points="394,92 316,168 384,238" fill="url(#fox)"/>
+  <polygon points="140,128 184,172 146,214" fill="#2a1650"/>
+  <polygon points="372,128 328,172 366,214" fill="#2a1650"/>
+  <!-- head -->
+  <polygon points="112,196 256,150 400,196 372,330 256,438 140,330" fill="url(#fox)"/>
+  <!-- cheeks / muzzle -->
+  <polygon points="140,330 256,438 256,318 196,272" fill="#fff4e6"/>
+  <polygon points="372,330 256,438 256,318 316,272" fill="#ffe3c2"/>
+  <!-- sly eyes -->
+  <polygon points="168,252 222,240 214,262 176,270" fill="#1d1038"/>
+  <polygon points="344,252 290,240 298,262 336,270" fill="#1d1038"/>
+  <circle cx="198" cy="254" r="7" fill="#22d3ee"/>
+  <circle cx="314" cy="254" r="7" fill="#22d3ee"/>
+  <!-- nose + smirk -->
+  <polygon points="232,352 280,352 256,384" fill="#1d1038"/>
+  <path d="M256 384 Q286 402 316 388" fill="none" stroke="#1d1038"
+        stroke-width="9" stroke-linecap="round"/>
+  <!-- download arrow badge -->
+  <circle cx="392" cy="392" r="56" fill="#120d24" stroke="url(#accent)" stroke-width="7"/>
+  <path d="M392 356 V414 M366 390 L392 418 L418 390" fill="none"
+        stroke="#22d3ee" stroke-width="13" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

@@ -1,0 +1,23 @@
+# Secrets — never commit
+.env
+*.session
+*.session-journal
+
+# Runtime data
+data/
+downloads/
+logs/
+*.db
+*.db-journal
+
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+*.egg-info/
+
+# OS / editor
+.DS_Store
+.idea/
+.vscode/
