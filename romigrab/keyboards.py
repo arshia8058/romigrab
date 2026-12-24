@@ -48,7 +48,8 @@ def retry_keyboard(token: str) -> InlineKeyboardMarkup:
         [[InlineKeyboardButton(texts.RETRY_BUTTON, callback_data=f"retry:{token}")]])
 
 
-def history_keyboard(items: list[dict], page: int, favorites_only: bool) -> InlineKeyboardMarkup:
+def history_keyboard(items: list[dict], page: int, favorites_only: bool,
+                     has_next: bool = False) -> InlineKeyboardMarkup:
     prefix = "fav" if favorites_only else "hist"
     rows = []
     for item in items:
@@ -60,7 +61,7 @@ def history_keyboard(items: list[dict], page: int, favorites_only: bool) -> Inli
     nav = []
     if page > 0:
         nav.append(InlineKeyboardButton("⬅️ قبلی", callback_data=f"{prefix}:{page - 1}"))
-    if len(items) == 8:
+    if has_next:
         nav.append(InlineKeyboardButton("بعدی ➡️", callback_data=f"{prefix}:{page + 1}"))
     if nav:
         rows.append(nav)

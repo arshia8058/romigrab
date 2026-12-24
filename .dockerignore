@@ -1,0 +1,10 @@
+.env
+.venv
+.git
+data
+downloads
+logs
+*.session
+*.session-journal
+__pycache__
+.pytest_cache

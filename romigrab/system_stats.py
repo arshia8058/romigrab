@@ -12,17 +12,18 @@ def process_rss_bytes() -> int:
         for line in Path("/proc/self/status").read_text().splitlines():
             if line.startswith("VmRSS:"):
                 return int(line.split()[1]) * 1024
-    except Exception:
-        pass
-    return 0
+    except (OSError, ValueError, IndexError):
+        return 0
 
 
 def _cpu_times() -> float:
     try:
-        parts = Path("/proc/self/stat").read_text().split()
-        ticks = int(parts[13]) + int(parts[14])  # utime + stime
+        # comm (field 2) may contain spaces/parens; fields after the last
+        # ")" start at field 3, so utime/stime are offsets 11/12 there.
+        rest = Path("/proc/self/stat").read_text().rsplit(")", 1)[1].split()
+        ticks = int(rest[11]) + int(rest[12])  # utime + stime
         return ticks / os.sysconf("SC_CLK_TCK")
-    except Exception:
+    except (OSError, ValueError, IndexError):
         return 0.0
 
 

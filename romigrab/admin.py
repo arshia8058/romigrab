@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import time
 from datetime import datetime
 
 from pyrogram import Client, StopPropagation, filters
@@ -17,7 +16,7 @@ from pyrogram.types import (
 )
 
 from . import system_stats
-from .formatting import human_bytes, human_duration, truncate
+from .formatting import escape_md, human_bytes, human_duration, truncate
 from .handlers import BotContext, safe_edit
 
 log = logging.getLogger("romigrab.admin")
@@ -50,6 +49,7 @@ def register_admin_handlers(app: Client, ctx: BotContext) -> None:
     async def open_panel(_client: Client, message: Message) -> None:
         if not _is_admin(ctx, message.from_user.id):
             return
+        ctx.states.pop(message.from_user.id, None)
         await message.reply_text("🛠 پنل مدیریت رُمی‌گراب 🦊", reply_markup=admin_menu())
 
     app.add_handler(MessageHandler(
@@ -65,42 +65,58 @@ def register_admin_handlers(app: Client, ctx: BotContext) -> None:
         state = ctx.states.get(user.id)
         if not state or not state[0].startswith("admin:"):
             return
-        kind, data = state
+        kind, _data = state
         text = (message.text or "").strip()
         if text in ("لغو", "/cancel"):
             ctx.states.pop(user.id, None)
             await message.reply_text("لغو شد.", reply_markup=admin_menu())
             raise StopPropagation
         if kind in ("admin:ban", "admin:unban"):
-            if not text.isdigit():
-                await message.reply_text("آیدی عددی بفرست (فقط عدد) یا «لغو».")
+            if not text.isdigit() or len(text) > 15 or int(text) <= 0:
+                await message.reply_text("آیدی عددی معتبر بفرست (فقط عدد) یا «لغو».")
                 raise StopPropagation
             target = int(text)
+            if kind == "admin:ban" and ctx.config.is_admin(target):
+                await message.reply_text("مدیر رو نمی‌تونی بن کنی 🦊")
+                raise StopPropagation
             ctx.db.set_banned(target, kind == "admin:ban")
             ctx.states.pop(user.id, None)
             await message.reply_text(
                 f"{'🚫 بن شد' if kind == 'admin:ban' else '✅ رفع بن شد'}: `{target}`",
                 reply_markup=admin_menu())
         elif kind == "admin:broadcast":
+            if not text or len(text) > 4000:
+                await message.reply_text(
+                    "متن پیام همگانی باید بین ۱ تا ۴۰۰۰ کاراکتر باشه یا «لغو».")
+                raise StopPropagation
             ctx.states[user.id] = ("admin:broadcast_confirm", {"text": text})
             await message.reply_text(
-                f"پیش‌نمایش پیام همگانی:\n\n{text}\n\nارسال کنم؟",
+                f"پیش‌نمایش پیام همگانی:\n\n{escape_md(text)}\n\nارسال کنم؟",
                 reply_markup=InlineKeyboardMarkup([[
                     InlineKeyboardButton("✅ ارسال", callback_data="adm:broadcast_send"),
                     InlineKeyboardButton("❌ لغو", callback_data="adm:menu"),
                 ]]))
         elif kind == "admin:set_daily":
-            if not text.isdigit():
-                await message.reply_text("عدد بفرست (0 یعنی نامحدود) یا «لغو».")
+            if not text.isdigit() or len(text) > 6 or int(text) > 100000:
+                await message.reply_text(
+                    "عدد معتبر بفرست (0 یعنی نامحدود، حداکثر 100000) یا «لغو».")
                 raise StopPropagation
-            ctx.db.set_setting("daily_limit", text)
+            ctx.db.set_setting("daily_limit", str(int(text)))
             ctx.states.pop(user.id, None)
             await message.reply_text(f"سقف روزانه شد: {text}", reply_markup=admin_menu())
         elif kind == "admin:set_welcome":
+            if not text or len(text) > 3500:
+                await message.reply_text(
+                    "پیام خوش‌آمد باید بین ۱ تا ۳۵۰۰ کاراکتر باشه یا «لغو».")
+                raise StopPropagation
             ctx.db.set_setting("welcome_message", text)
             ctx.states.pop(user.id, None)
             await message.reply_text("پیام خوش‌آمد ذخیره شد ✅", reply_markup=admin_menu())
         elif kind == "admin:set_channel":
+            if not text or len(text) > 200 or any(ch.isspace() for ch in text):
+                await message.reply_text(
+                    "آیدی یا لینک کانال رو بدون فاصله بفرست یا «لغو».")
+                raise StopPropagation
             ctx.db.set_setting("announce_channel", text)
             ctx.states.pop(user.id, None)
             await message.reply_text("کانال اطلاع‌رسانی ذخیره شد ✅", reply_markup=admin_menu())
@@ -142,7 +158,7 @@ def register_admin_handlers(app: Client, ctx: BotContext) -> None:
             rows = []
             for job in jobs:
                 lines.append(f"• [{job.id}] کاربر {job.user_id} • {job.status} • "
-                             f"{truncate(job.title, 40)} • {job.percent:.0f}%")
+                             f"{escape_md(truncate(job.title, 40))} • {job.percent:.0f}%")
                 rows.append([InlineKeyboardButton(
                     f"❌ لغو {job.id}", callback_data=f"adm:cancel:{job.id}")])
             rows.append([InlineKeyboardButton("⬅️ برگشت", callback_data="adm:menu")])
@@ -158,8 +174,9 @@ def register_admin_handlers(app: Client, ctx: BotContext) -> None:
             lines = ["👥 **کاربران اخیر**"]
             for u in users:
                 banned = " 🚫" if u["banned"] else ""
-                lines.append(f"• `{u['user_id']}` @{u['username'] or '-'} "
-                             f"{truncate(u['first_name'], 25)}{banned}")
+                lines.append(f"• `{u['user_id']}` "
+                             f"@{escape_md(u['username'] or '-')} "
+                             f"{escape_md(truncate(u['first_name'], 25))}{banned}")
             await safe_edit(message, "\n".join(lines) or "کاربری نیست", reply_markup=_back())
         elif action == "banmenu":
             await safe_edit(message, "🚫 مدیریت بن", reply_markup=InlineKeyboardMarkup([
@@ -189,7 +206,7 @@ def register_admin_handlers(app: Client, ctx: BotContext) -> None:
                     await app.send_message(target, text)
                     sent += 1
                 except FloodWait as exc:
-                    await asyncio.sleep(min(exc.value, 60))
+                    await asyncio.sleep(exc.value + 1)
                     try:
                         await app.send_message(target, text)
                         sent += 1
@@ -205,7 +222,7 @@ def register_admin_handlers(app: Client, ctx: BotContext) -> None:
             await safe_edit(message, (
                 "⚙️ **تنظیمات**\n"
                 f"سقف روزانه فعلی: {ctx.daily_limit()} (0 = نامحدود)\n"
-                f"کانال اطلاع‌رسانی: {ctx.db.get_setting('announce_channel', '') or ctx.config.announce_channel or '—'}\n"
+                f"کانال اطلاع‌رسانی: {escape_md(ctx.db.get_setting('announce_channel', '') or ctx.config.announce_channel or '—')}\n"
                 f"دانلود هم‌زمان: {ctx.config.max_concurrent} (تغییرش از env و نیازمند ری‌استارت)\n"
                 f"سقف هر پارت: {ctx.config.max_part_mb} MB (env، نیازمند ری‌استارت)"),
                 reply_markup=InlineKeyboardMarkup([
@@ -230,7 +247,8 @@ def register_admin_handlers(app: Client, ctx: BotContext) -> None:
             lines = ["🧾 **خطاهای اخیر**"]
             for err in errors:
                 when = datetime.fromtimestamp(err["created_at"]).strftime("%m-%d %H:%M")
-                lines.append(f"• {when} [{err['context']}] {truncate(err['message'], 90)}")
+                lines.append(f"• {when} [{escape_md(err['context'])}] "
+                             f"{escape_md(truncate(err['message'], 90))}")
             await safe_edit(message, "\n".join(lines), reply_markup=_back())
         elif action == "system":
             cpu = await asyncio.to_thread(system_stats.process_cpu_percent)
@@ -251,6 +269,8 @@ def register_admin_handlers(app: Client, ctx: BotContext) -> None:
                 f"({rate:.0f}%)\n"
                 f"میانگین حجم: {human_bytes(s['avg_bytes'])}\n"
                 f"میانگین زمان: {human_duration(s['avg_duration'])}"), reply_markup=_back())
+        else:
+            await safe_edit(message, "این گزینه رو نمی‌شناسم 🦊", reply_markup=_back())
         raise StopPropagation
 
     app.add_handler(CallbackQueryHandler(admin_callback), group=-1)

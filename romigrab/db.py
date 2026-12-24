@@ -5,8 +5,20 @@ from __future__ import annotations
 import sqlite3
 import threading
 import time
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
+from typing import ClassVar
+from zoneinfo import ZoneInfo
+
+try:
+    _TZ = ZoneInfo("Asia/Tehran")
+except (KeyError, ValueError, OSError):  # tzdata missing on some minimal hosts
+    _TZ = None
+
+
+def _today() -> date:
+    return datetime.now(_TZ).date() if _TZ else date.today()
+
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS users (
@@ -51,14 +63,45 @@ class Database:
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.Lock()
-        self._conn = sqlite3.connect(str(self.path), check_same_thread=False)
+        self._conn = sqlite3.connect(str(self.path), check_same_thread=False,
+                                     timeout=30)
         self._conn.row_factory = sqlite3.Row
         with self._lock:
+            self._conn.execute("PRAGMA journal_mode=WAL")
+            self._conn.execute("PRAGMA busy_timeout=30000")
+            self._conn.execute("PRAGMA synchronous=NORMAL")
             self._conn.executescript(SCHEMA)
+            self._migrate_locked()
             self._conn.commit()
+
+    # Columns added after v1.0.0; CREATE TABLE IF NOT EXISTS alone would
+    # not add them to an existing database.
+    _EXPECTED_COLUMNS: ClassVar[dict] = {
+        "users": {"username": "TEXT DEFAULT ''", "first_name": "TEXT DEFAULT ''",
+                  "banned": "INTEGER DEFAULT 0",
+                  "default_quality": "TEXT DEFAULT 'best'",
+                  "created_at": "REAL", "last_seen": "REAL"},
+        "downloads": {"title": "TEXT DEFAULT ''", "quality": "TEXT DEFAULT 'best'",
+                      "status": "TEXT DEFAULT 'success'", "bytes": "INTEGER DEFAULT 0",
+                      "duration_sec": "REAL DEFAULT 0", "error": "TEXT DEFAULT ''",
+                      "favorite": "INTEGER DEFAULT 0", "created_at": "REAL",
+                      "finished_at": "REAL"},
+    }
+
+    def _migrate_locked(self) -> None:
+        for table, columns in self._EXPECTED_COLUMNS.items():
+            existing = {row[1] for row in
+                        self._conn.execute(f"PRAGMA table_info({table})")}
+            for name, decl in columns.items():
+                if name not in existing:
+                    self._conn.execute(
+                        f"ALTER TABLE {table} ADD COLUMN {name} {decl}")
 
     def close(self) -> None:
         with self._lock:
+            if getattr(self, "_closed", False):
+                return
+            self._closed = True
             self._conn.close()
 
     # ---- users ---------------------------------------------------------
@@ -69,7 +112,10 @@ class Database:
                 """INSERT INTO users(user_id, username, first_name, created_at, last_seen)
                    VALUES(?,?,?,?,?)
                    ON CONFLICT(user_id) DO UPDATE SET
-                     username=excluded.username, first_name=excluded.first_name,
+                     username=CASE WHEN excluded.username<>'' THEN excluded.username
+                                   ELSE users.username END,
+                     first_name=CASE WHEN excluded.first_name<>'' THEN excluded.first_name
+                                     ELSE users.first_name END,
                      last_seen=excluded.last_seen""",
                 (user_id, username or "", first_name or "", now, now),
             )
@@ -95,14 +141,18 @@ class Database:
             )
             self._conn.commit()
 
-    def set_default_quality(self, user_id: int, quality: str) -> None:
+    def set_default_quality(self, user_id: int, quality: str) -> bool:
+        if quality not in ("best", "720", "480", "mp3"):
+            return False
         with self._lock:
             self._conn.execute(
                 "UPDATE users SET default_quality=? WHERE user_id=?", (quality, user_id)
             )
             self._conn.commit()
+        return True
 
     def recent_users(self, limit: int = 15) -> list[dict]:
+        limit = max(1, min(int(limit), 100))
         with self._lock:
             rows = self._conn.execute(
                 "SELECT * FROM users ORDER BY last_seen DESC LIMIT ?", (limit,)
@@ -119,12 +169,36 @@ class Database:
         with self._lock:
             row = self._conn.execute(
                 "SELECT count FROM daily_usage WHERE user_id=? AND day=?",
-                (user_id, date.today().isoformat()),
+                (user_id, _today().isoformat()),
             ).fetchone()
         return row[0] if row else 0
 
+    def try_reserve_daily(self, user_id: int, limit: int) -> bool:
+        """Atomically consume one daily slot; False when the limit is hit."""
+        if limit <= 0:
+            return True
+        today = _today().isoformat()
+        with self._lock:
+            self._conn.execute(
+                "INSERT OR IGNORE INTO daily_usage(user_id, day, count) VALUES(?,?,0)",
+                (user_id, today))
+            cur = self._conn.execute(
+                "UPDATE daily_usage SET count=count+1 "
+                "WHERE user_id=? AND day=? AND count<?",
+                (user_id, today, limit))
+            self._conn.commit()
+            return cur.rowcount == 1
+
+    def refund_daily(self, user_id: int) -> None:
+        with self._lock:
+            self._conn.execute(
+                "UPDATE daily_usage SET count=MAX(count-1, 0) "
+                "WHERE user_id=? AND day=?",
+                (user_id, _today().isoformat()))
+            self._conn.commit()
+
     def bump_daily(self, user_id: int) -> int:
-        today = date.today().isoformat()
+        today = _today().isoformat()
         with self._lock:
             self._conn.execute(
                 """INSERT INTO daily_usage(user_id, day, count) VALUES(?,?,1)
@@ -154,6 +228,8 @@ class Database:
 
     def history(self, user_id: int, *, limit: int = 8, offset: int = 0,
                 favorites_only: bool = False) -> list[dict]:
+        limit = max(1, min(int(limit), 50))
+        offset = max(0, int(offset))
         query = ("SELECT * FROM downloads WHERE user_id=? AND status='success' "
                  + ("AND favorite=1 " if favorites_only else "")
                  + "ORDER BY id DESC LIMIT ? OFFSET ?")
@@ -178,7 +254,8 @@ class Database:
                 return None
             new_value = 0 if row[0] else 1
             self._conn.execute(
-                "UPDATE downloads SET favorite=? WHERE id=?", (new_value, download_id)
+                "UPDATE downloads SET favorite=? WHERE id=? AND user_id=?",
+                (new_value, download_id, user_id)
             )
             self._conn.commit()
         return bool(new_value)
@@ -210,6 +287,7 @@ class Database:
             self._conn.commit()
 
     def recent_errors(self, limit: int = 10) -> list[dict]:
+        limit = max(1, min(int(limit), 100))
         with self._lock:
             rows = self._conn.execute(
                 "SELECT * FROM errors ORDER BY id DESC LIMIT ?", (limit,)
@@ -219,9 +297,10 @@ class Database:
     # ---- stats ------------------------------------------------------------
     def stats(self) -> dict:
         now = time.time()
-        today_start = time.mktime(date.today().timetuple())
+        today_start = datetime.combine(_today(), datetime.min.time(),
+                                       tzinfo=_TZ).timestamp()
         with self._lock:
-            q = lambda sql, args=(): self._conn.execute(sql, args).fetchone()[0]  # noqa: E731
+            q = lambda sql, args=(): self._conn.execute(sql, args).fetchone()[0]
             return {
                 "users_total": q("SELECT COUNT(*) FROM users"),
                 "users_active_24h": q("SELECT COUNT(*) FROM users WHERE last_seen>=?", (now - 86400,)),

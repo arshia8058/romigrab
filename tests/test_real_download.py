@@ -9,7 +9,7 @@ import threading
 
 import pytest
 
-from romigrab.downloader import DownloadFailed, Downloader
+from romigrab.downloader import Downloader, DownloadFailed
 
 # Big Buck Bunny — Blender Foundation, CC-BY
 TEST_URL = "https://www.youtube.com/watch?v=YE7VzlLtp-4"

@@ -71,7 +71,16 @@ class Assistant:
             return None
         best: tuple[int, str] | None = None
         for intent in INTENTS:
-            score = sum(1 for kw in intent.keywords if normalize(kw) in normalized)
+            score = 0
+            for kw in intent.keywords:
+                needle = normalize(kw)
+                if needle.isascii():
+                    # Word boundaries: "hi" must not fire inside "this".
+                    if re.search(rf"(?<![a-z0-9]){re.escape(needle)}(?![a-z0-9])",
+                                 normalized):
+                        score += 1
+                elif needle in normalized:
+                    score += 1
             if score and (best is None or score > best[0]):
                 best = (score, intent.name)
         return best[1] if best else None

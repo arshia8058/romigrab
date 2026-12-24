@@ -33,31 +33,59 @@ class SecretMaskFilter(logging.Filter):
     def filter(self, record: logging.LogRecord) -> bool:
         message = record.getMessage()
         for secret in self.secrets:
-            if secret in message:
-                record.msg = message.replace(secret, mask(secret))
-                record.args = ()
+            message = message.replace(secret, mask(secret))
+        record.msg = message
+        record.args = ()
+        if record.exc_text:
+            for secret in self.secrets:
+                record.exc_text = record.exc_text.replace(secret, mask(secret))
         return True
 
 
+class _MaskingFormatter(logging.Formatter):
+    """Formatter that also scrubs secrets out of tracebacks."""
+
+    def __init__(self, fmt: str, secrets: list[str]):
+        super().__init__(fmt)
+        self.secrets = [s for s in secrets if s]
+
+    def format(self, record: logging.LogRecord) -> str:
+        text = super().format(record)
+        for secret in self.secrets:
+            text = text.replace(secret, mask(secret))
+        return text
+
+
 def setup_logging(config: Config) -> None:
-    log_dir = Path("logs")
-    log_dir.mkdir(exist_ok=True)
-    formatter = logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s")
+    formatter = _MaskingFormatter(
+        "%(asctime)s %(levelname)s %(name)s: %(message)s",
+        [config.bot_token, config.api_hash])
     console = logging.StreamHandler()
     console.setFormatter(formatter)
-    file_handler = RotatingFileHandler(
-        log_dir / "romigrab.log", maxBytes=2 * 1024 * 1024, backupCount=3,
-        encoding="utf-8")
-    file_handler.setFormatter(formatter)
+    handlers: list[logging.Handler] = [console]
+    try:
+        log_dir = Path("logs")
+        log_dir.mkdir(exist_ok=True)
+        file_handler = RotatingFileHandler(
+            log_dir / "romigrab.log", maxBytes=2 * 1024 * 1024, backupCount=3,
+            encoding="utf-8")
+        file_handler.setFormatter(formatter)
+        handlers.append(file_handler)
+    except OSError:
+        pass  # console logging still works on a read-only filesystem
     secret_filter = SecretMaskFilter([config.bot_token, config.api_hash])
-    for handler in (console, file_handler):
+    for handler in handlers:
         handler.addFilter(secret_filter)
-    logging.basicConfig(level=logging.INFO, handlers=[console, file_handler])
+    logging.basicConfig(level=logging.INFO, handlers=handlers, force=True)
 
 
 def build_context(config: Config) -> BotContext:
     config.download_dir.mkdir(parents=True, exist_ok=True)
     config.workdir.mkdir(parents=True, exist_ok=True)
+    try:
+        config.workdir.chmod(0o700)  # session file inside is a secret
+    except OSError:
+        pass
     db = Database(config.db_path)
     return BotContext(
         config=config,
@@ -95,8 +123,13 @@ def run_check(config: Config) -> int:
     except Exception as exc:  # noqa: BLE001
         print(f"❌ Pyrogram import: {exc}")
         problems.append("pyrogram")
-    config.download_dir.mkdir(parents=True, exist_ok=True)
-    free = shutil.disk_usage(config.download_dir).free
+    try:
+        config.download_dir.mkdir(parents=True, exist_ok=True)
+        free = shutil.disk_usage(config.download_dir).free
+    except OSError as exc:
+        print(f"❌ پوشه دانلود: {exc}")
+        problems.append("download_dir")
+        free = 0
     print(f"💾 دیسک خالی پوشه دانلود: {human_bytes(free)}")
     if free < config.max_part_bytes:
         print("⚠️ دیسک خالی از سقف یک پارت کمتر است؛ فایل‌های بزرگ روی این هاست جا نمی‌شوند.")
@@ -127,15 +160,22 @@ async def run_bot(config: Config) -> None:
     register_admin_handlers(app, ctx)
     register_user_handlers(app, ctx)
     log.info("RomiGrab v%s starting (%s)", __version__, config.summary())
-    await app.start()
-    me = await app.get_me()
-    log.info("Online as @%s (id=%s)", me.username, me.id)
-    print(f"🦊 RomiGrab online as @{me.username}")
+    started = False
     try:
+        await app.start()
+        started = True
+        me = await app.get_me()
+        log.info("Online as @%s (id=%s)", me.username, me.id)
+        print(f"🦊 RomiGrab online as @{me.username}")
         await idle()
     finally:
         log.info("Shutting down…")
-        await app.stop()
+        await ctx.queue.shutdown()
+        if started:
+            try:
+                await app.stop()
+            except Exception:
+                log.exception("client stop failed")
         ctx.db.close()
 
 

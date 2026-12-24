@@ -1,7 +1,7 @@
 """Persian copy — playful fox personality, exact numbers."""
 from __future__ import annotations
 
-from .formatting import human_bytes, human_duration, progress_bar, truncate
+from .formatting import escape_md, human_bytes, human_duration, progress_bar, truncate
 
 WELCOME = (
     "سلام! من **رُمی‌گرابم** 🦊\n"
@@ -45,9 +45,9 @@ DUPLICATE = "همین دانلود الان در حال انجامه؛ صبر ک
 
 
 def metadata_text(title: str, uploader: str, duration, entries: int) -> str:
-    lines = [f"🎬 **{truncate(title, 100)}**"]
+    lines = [f"🎬 **{escape_md(truncate(title, 100))}**"]
     if uploader:
-        lines.append(f"👤 {truncate(uploader, 60)}")
+        lines.append(f"👤 {escape_md(truncate(uploader, 60))}")
     if duration:
         lines.append(f"⏱ {human_duration(duration)}")
     if entries and entries > 1:
@@ -57,24 +57,25 @@ def metadata_text(title: str, uploader: str, duration, entries: int) -> str:
 
 
 def queued_text(position: int, title: str) -> str:
-    return f"🦊 توی صف شکار گذاشتمش! جایگاهت: {position}\n🎬 {truncate(title, 80)}"
+    return (f"🦊 توی صف شکار گذاشتمش! جایگاهت: {position}\n"
+            f"🎬 {escape_md(truncate(title, 80))}")
 
 
 def downloading_text(title: str, percent: float, done: int, total) -> str:
     total_text = human_bytes(total) if total else "نامشخص"
-    return (f"⬇️ دارم شکار می‌کنم…\n🎬 {truncate(title, 80)}\n"
+    return (f"⬇️ دارم شکار می‌کنم…\n🎬 {escape_md(truncate(title, 80))}\n"
             f"{progress_bar(percent)} {percent:.0f}%\n"
             f"{human_bytes(done)} از {total_text}")
 
 
 def uploading_text(title: str, percent: float, part: int = 1, parts: int = 1) -> str:
     part_text = f" (پارت {part} از {parts})" if parts > 1 else ""
-    return (f"⬆️ دارم برات می‌فرستم{part_text}…\n🎬 {truncate(title, 80)}\n"
+    return (f"⬆️ دارم برات می‌فرستم{part_text}…\n🎬 {escape_md(truncate(title, 80))}\n"
             f"{progress_bar(percent)} {percent:.0f}%")
 
 
 def success_text(title: str, size: int, parts: int = 1, playable: bool = True) -> str:
-    text = f"✅ شکار تموم شد! 🦊\n🎬 {truncate(title, 80)}\n📦 {human_bytes(size)}"
+    text = f"✅ شکار تموم شد! 🦊\n🎬 {escape_md(truncate(title, 80))}\n📦 {human_bytes(size)}"
     if parts > 1:
         text += f"\n🧩 در {parts} پارت فرستادم."
         if not playable:
